@@ -8,6 +8,7 @@ import Button from "@/components/common/Button";
 import Input from "@/components/common/Input";
 import { useCreateEvent, useDeleteEvent, useUpdateEvent } from "@/hooks/useEvents";
 import { Event } from "@/types";
+import { CHAT_INPUT_LIMITS } from "@/lib/chatLimits";
 import ScheduleConfirmCard from "./ScheduleConfirmCard";
 import { ChatMessage, ScheduleAction, ScheduleAttrs } from "./types";
 
@@ -28,7 +29,7 @@ type ChatApiResponse =
       draft: ScheduleAttrs;
       dateCorrected: boolean;
     }
-  | { error: string };
+  | { error: string; rateLimited?: boolean };
 
 export default function ChatPanel({ groupId, events, onClose }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -71,7 +72,8 @@ export default function ChatPanel({ groupId, events, onClose }: Props) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          history: nextHistory,
+          // 서버도 최근 턴만 쓰므로 그만큼만 보낸다.
+          history: nextHistory.slice(-CHAT_INPUT_LIMITS.maxTurns),
           nowISO: format(new Date(), "yyyy-MM-dd'T'HH:mm:ss"),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           events: events.map((e) => ({
@@ -88,14 +90,12 @@ export default function ChatPanel({ groupId, events, onClose }: Props) {
       const data: ChatApiResponse = await res.json();
 
       if ("error" in data) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: nanoid(),
-            role: "assistant",
-            text: "메시지를 처리하지 못했어요. 잠시 후 다시 시도해줄래요?",
-          },
-        ]);
+        // 횟수 제한(429)이나 입력 검사(400)는 서버가 알려준 이유와 다음 행동을 그대로 보여준다.
+        const text =
+          res.status === 429 || res.status === 400
+            ? data.error
+            : "메시지를 처리하지 못했어요. 잠시 후 다시 시도해줄래요?";
+        setMessages((prev) => [...prev, { id: nanoid(), role: "assistant", text }]);
         return;
       }
 
@@ -275,6 +275,7 @@ export default function ChatPanel({ groupId, events, onClose }: Props) {
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleSend()}
           placeholder="예) 다음주 금요일 저녁 8시에 축구하자"
+          maxLength={CHAT_INPUT_LIMITS.maxUserMessageChars}
           disabled={isSending}
         />
         <Button

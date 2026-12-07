@@ -6,13 +6,11 @@ import {
   validateDate,
   type EventSummary,
 } from "@/lib/chatSchedule";
+import { parseChatRequest } from "@/lib/chatLimits";
+import { CHAT_RATE_LIMITS, evaluateRateLimit, rateLimitKey } from "@/lib/rateLimit";
+import { createClient } from "@/lib/supabase/server";
 
 const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"];
-
-type ChatTurn = {
-  role: "user" | "assistant";
-  content: string;
-};
 
 type ScheduleFields = {
   title: string;
@@ -152,6 +150,40 @@ ${buildEventListLabel(events)}
 - 절대 자유 텍스트로 날짜/시간을 지어내지 말고, 항상 도구의 필드 형식(YYYY-MM-DD, HH:mm)을 지켜라.`;
 }
 
+const MAX_BODY_BYTES = 64 * 1024;
+
+/** 한도를 넘었으면 429 응답을, 아니면 null을 돌려준다. */
+async function checkRateLimit(req: Request): Promise<NextResponse | null> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const key = rateLimitKey(user?.id ?? null, req.headers);
+
+  const { data, error } = await supabase.rpc("hit_rate_limit", {
+    p_key: key,
+    p_window_seconds: CHAT_RATE_LIMITS.map((r) => r.windowSeconds),
+  });
+  // 카운터를 쓸 수 없으면(마이그레이션 미적용, DB 장애) 챗봇을 막지 않고 통과시킨다.
+  // 입력 크기 상한과 Anthropic 콘솔의 월 사용 한도가 남은 안전장치다.
+  if (error || !Array.isArray(data) || !data.every((n) => typeof n === "number")) {
+    console.error("[chat] rate limit check failed", error);
+    return null;
+  }
+
+  const decision = evaluateRateLimit(data, CHAT_RATE_LIMITS, new Date());
+  if (decision.allowed) return null;
+
+  const message =
+    decision.window === "day"
+      ? "오늘 챗봇을 쓸 수 있는 횟수를 모두 썼어요. 내일 다시 이용해주세요."
+      : `요청이 너무 많아요. ${decision.retryAfterSeconds}초 뒤에 다시 시도해주세요.`;
+  return NextResponse.json(
+    { error: message, rateLimited: true },
+    { status: 429, headers: { "Retry-After": String(decision.retryAfterSeconds) } },
+  );
+}
+
 export async function POST(req: Request) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -161,18 +193,25 @@ export async function POST(req: Request) {
     );
   }
 
-  const body = await req.json();
-  const history: ChatTurn[] = Array.isArray(body.history) ? body.history : [];
-  const nowISO: string = body.nowISO ?? new Date().toISOString();
-  const timeZone: string = body.timeZone ?? "Asia/Seoul";
-  const events: EventSummary[] = Array.isArray(body.events) ? body.events : [];
-
-  if (history.length === 0 || history[history.length - 1].role !== "user") {
-    return NextResponse.json(
-      { error: "마지막 메시지는 사용자 메시지여야 해요." },
-      { status: 400 },
-    );
+  // 요청 한 번에 쓰는 토큰을 제한한다: 본문 크기, 대화 길이, 일정 수 (lib/chatLimits.ts)
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: "요청이 너무 커요." }, { status: 413 });
   }
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "요청 형식이 올바르지 않아요." }, { status: 400 });
+  }
+  const parsed = parseChatRequest(body, new Date());
+  if (!parsed.ok) {
+    return NextResponse.json({ error: parsed.error }, { status: 400 });
+  }
+  const { history, nowISO, timeZone, events } = parsed.data;
+
+  // 요청 횟수를 제한한다: 로그인 사용자는 계정, 게스트는 IP 기준 (lib/rateLimit.ts)
+  const limited = await checkRateLimit(req);
+  if (limited) return limited;
 
   const client = new Anthropic({ apiKey });
 
@@ -180,7 +219,7 @@ export async function POST(req: Request) {
   try {
     response = await client.messages.create({
       model: "claude-haiku-4-5",
-      max_tokens: 2048,
+      max_tokens: 1024,
       system: buildSystemPrompt(nowISO, timeZone, events),
       tools: [createScheduleTool, updateScheduleTool, deleteScheduleTool],
       tool_choice: { type: "auto" },
