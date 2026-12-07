@@ -7,7 +7,7 @@ Supabase의 실시간 동기화 기능을 활용해
 누군가 일정을 추가하거나 수정하면 모든 사용자에게 즉시 반영되어,
 항상 최신 상태의 일정을 유지할 수 있습니다.
 
-## 🎮 기능
+## 기능
 
 - 그룹 생성/초대, 그룹 이름 설정 (생성자만 이름 수정 가능)
 - 캘린더 뷰 (일별 이벤트)
@@ -17,9 +17,10 @@ Supabase의 실시간 동기화 기능을 활용해
 - 이메일/비밀번호 또는 카카오 로그인 (선택 사항 — 게스트 모드와 병행 지원)
 - 로그인 시 홈 화면에 참여한 방 목록 표시
 - **AI 챗봇으로 자연어 일정 생성/수정/삭제** ("다음주 금요일 저녁 8시에 축구하자")
-- 다크모드 (시스템 설정 자동 감지 + 수동 토글)
+- AI 사용량 보호: 요청 한 번의 입력 상한 + IP·계정별 요청 횟수 제한
+- 보드게임 판 콘셉트의 다크 테마 UI (홈 START 보드, 보드형 캘린더, 움직이는 말)
 
-## 🛠 기술 스택
+## 기술 스택
 
 ```
 Frontend: Next.js 16 (App Router) + TypeScript + TailwindCSS 4
@@ -29,7 +30,7 @@ AI: Anthropic Claude API (@anthropic-ai/sdk, tool calling)
 Utils: date-fns, lucide-react, nanoid
 ```
 
-## 🤖 AI 활용
+## AI 활용
 
 일정 관리 챗봇(`app/api/chat`)은 "AI에게 맡기는 부분"과 "코드가 직접 검증하는 부분"을
 의도적으로 분리해서 설계했습니다.
@@ -53,7 +54,32 @@ Utils: date-fns, lucide-react, nanoid
   계산(예정된 Phase 4) 같은 순수 로직도 LLM 대신 TS 함수로 처리할 계획입니다 — 정확도와
   비용 두 가지 이유로, LLM은 "계산"이 아니라 "이해/생성"이 필요한 지점에만 씁니다.
 
-## 🔐 인증 설계
+## AI 사용량 보호
+
+챗봇은 로그인 없이도 쓸 수 있어야 해서(게스트 모드), 로그인을 강제하는 대신 비용이 새는 경로를
+두 겹으로 막았습니다.
+
+- **요청 한 번의 토큰 상한** (`lib/chatLimits.ts`): 클라이언트가 보낸 값을 그대로 프롬프트에 넣지 않고
+  서버에서 다시 자릅니다. 대화는 최근 10턴, 메시지는 500자, 일정 목록은 최근 지난 일정과 다가오는
+  일정 위주로 60개까지, 요청 본문은 64KB까지만 받고, 답변은 `max_tokens: 1024`로 제한합니다.
+  넘으면 Claude를 호출하기 전에 400/413으로 거절합니다.
+- **IP·계정별 요청 횟수 제한** (`lib/rateLimit.ts`, `supabase/migrations/0002_rate_limit.sql`):
+  로그인 사용자는 계정 id, 게스트는 IP 기준으로 **1분 10회, 하루 50회**까지 허용하고,
+  넘으면 `429` + `Retry-After`로 응답합니다. 챗봇은 서버가 알려준 사유와 다시 시도할 시점을 보여줍니다.
+  - **카운터 저장소로 Supabase를 선택**: Vercel 서버리스는 요청마다 다른 인스턴스에서 실행될 수 있어
+    메모리 카운터로는 제한이 실제로 걸리지 않습니다. Redis(Upstash)가 표준적인 선택이지만, 이미 쓰는
+    Supabase에 테이블과 함수 하나를 더하는 쪽이 새 외부 서비스 없이 충분하다고 판단했습니다
+    (AI 응답 수 초에 비해 DB 조회 한 번은 무시할 수준).
+  - **IP는 원문 대신 SHA-256 해시로 저장**하고, 카운터 테이블은 RLS로 직접 읽기/쓰기를 막아
+    `hit_rate_limit` 함수(security definer)를 통해서만 올릴 수 있게 했습니다.
+  - **카운터를 쓸 수 없으면 통과(fail-open)**: DB 장애나 마이그레이션 미적용 시 챗봇 자체를 막지 않고,
+    입력 상한과 Anthropic 콘솔의 월 사용 한도가 남은 안전장치가 됩니다.
+  - **알려진 한계**: 고정 창 방식이라 창 경계에서 잠깐 한도의 2배까지 몰릴 수 있고, 같은 통신사 망의
+    게스트는 IP를 공유할 수 있어 한도를 넉넉히 잡았습니다. 공개(anon) 키로 함수를 호출할 수 있어
+    다른 사람의 IP를 아는 경우 그 사람의 횟수를 소진시킬 수 있는데, 완전히 막으려면 서비스 롤 키로
+    서버에서만 호출하도록 바꾸면 됩니다.
+
+## 인증 설계
 
 기존에 닉네임만으로 굴러가던 게스트 플로우를 깨지 않으면서, 그 위에 선택적으로
 계정을 얹는 방향으로 설계했습니다. 로그인은 옵션이지 게이트가 아닙니다.
@@ -71,7 +97,7 @@ Utils: date-fns, lucide-react, nanoid
   `lib/authErrors.ts`에서 한글 메시지 + 해당 입력 필드(이메일/비밀번호)로
   매핑해, 어느 칸이 왜 잘못됐는지 바로 보여줍니다.
 
-## 🚀 시작하기
+## 시작하기
 
 ```bash
 npm install
@@ -89,15 +115,21 @@ ANTHROPIC_API_KEY=
 ```
 
 `ANTHROPIC_API_KEY`가 없으면 캘린더/그룹 기능은 정상 동작하지만 AI 챗봇만 비활성화됩니다.
+배포 환경에서는 코드와 별개의 마지막 안전장치로 Anthropic Console에서 월 사용 한도를 걸어두는 것을 권장합니다.
 
 ### DB 마이그레이션 · 로그인 설정
 
 로그인/그룹 이름/참여한 방 기능을 쓰려면 아래 작업이 필요합니다 (env 변수가
 아니라 Supabase 대시보드에서 직접 설정).
 
-1. `supabase/migrations/0001_auth_and_groups.sql`을 Supabase SQL Editor에서 실행
-2. Authentication → Providers → Email의 "Confirm email" 여부 결정
-3. 카카오 로그인을 쓰려면 Kakao Developers에서 앱 등록 후 Authentication →
+1. `supabase/migrations/` 아래 SQL을 번호 순서대로 Supabase SQL Editor에서 실행
+   - `0001_auth_and_groups.sql`: 그룹 이름/생성자, 참여한 방(`group_members`)
+   - `0002_rate_limit.sql`: AI 챗봇 요청 횟수 제한 카운터 (없으면 횟수 제한만 꺼진 채로 동작)
+2. Authentication → URL Configuration에서 **Site URL**을 배포 주소로, **Redirect URLs**에
+   `https://<배포 주소>/auth/callback`(로컬 개발 시 `http://localhost:3000/auth/callback`)을 추가.
+   빠지면 소셜 로그인 후 `/home?code=...`로 돌아오고 로그인이 완료되지 않습니다.
+3. Authentication → Providers → Email의 "Confirm email" 여부 결정
+4. 카카오 로그인을 쓰려면 Kakao Developers에서 앱 등록 후 Authentication →
    Providers → Kakao에 REST API 키(Client ID)/Client Secret 입력, Redirect URI로
    `https://<project-ref>.supabase.co/auth/v1/callback` 등록. 이메일 동의항목을
    못 받는 개인 개발자 앱이라면 같은 Provider 설정의 "Allow users without an
@@ -125,11 +157,15 @@ components/
 ├── event/            # 이벤트 카드/폼
 ├── chat/             # 챗봇 위젯 · 확인 카드
 ├── group/            # 그룹 이름 수정 모달
-├── common/           # 버튼/인풋/로고/다크모드 토글/토스트 등 공용 컴포넌트
+├── home/             # 홈 START 보드, 이번 주 보드
+├── board/            # 3D 징검다리 보드(three.js), 말 아이콘
+├── common/           # 버튼/인풋/로고/모달/토스트 등 공용 컴포넌트
 hooks/                # TanStack Query hooks, useUser(로그인 상태)
 lib/supabase/         # Supabase 클라이언트 · 세션 미들웨어
 lib/authErrors.ts     # Supabase Auth 에러 → 한글 메시지/필드 매핑
 lib/resolveRelativeDate.ts  # 상대 날짜 date-fns 검증 유틸
-supabase/migrations/  # 참고용 DB 마이그레이션 SQL
+lib/chatLimits.ts     # 챗봇 요청 입력 상한 (토큰 사용 제한)
+lib/rateLimit.ts      # 챗봇 요청 횟수 제한 (IP·계정별)
+supabase/migrations/  # DB 마이그레이션 SQL (SQL Editor에서 순서대로 실행)
 proxy.ts              # 세션 리프레시 (Next.js 16 middleware)
 ```
