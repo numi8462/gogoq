@@ -14,7 +14,14 @@ type Props = {
 export function QMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" aria-hidden className={className}>
-      <circle cx="28" cy="28" r="17.5" fill="none" stroke="currentColor" strokeWidth="12" />
+      <circle
+        cx="28"
+        cy="28"
+        r="17.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="12"
+      />
       <path
         d="M27.5 34.5 43.5 50.5 39.2 54.8 57 57 54.8 39.2 50.5 43.5 34.5 27.5Z"
         fill="currentColor"
@@ -29,7 +36,12 @@ export function QMark({ className }: { className?: string }) {
 export default function Logo({ size = "md" }: Props) {
   if (size === "sm") {
     return (
-      <Link href="/home" aria-label="gogoQ 홈" className="text-accent" draggable="false">
+      <Link
+        href="/home"
+        aria-label="gogoQ 홈"
+        className="text-accent"
+        draggable="false"
+      >
         <QMark className="h-8 w-8" />
       </Link>
     );
@@ -46,7 +58,7 @@ export default function Logo({ size = "md" }: Props) {
       )}
     >
       gogo
-      <QMark className="ml-[0.02em] h-[0.86em] w-[0.86em] translate-y-[0.08em]" />
+      <QMark className="h-[1.5em] w-[1.5em] translate-y-[0.3em]" />
     </Link>
   );
 }
