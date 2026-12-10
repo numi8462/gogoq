@@ -9,15 +9,13 @@ export default async function InvitePage({ params }: Props) {
   const { inviteCode } = await params;
   const supabase = await createClient();
 
-  const { data } = await supabase
-    .from("groups")
-    .select("id")
-    .eq("invite_code", inviteCode)
-    .single();
+  const { data: groupId } = await supabase.rpc("gq_find_group_by_invite", {
+    p_code: inviteCode,
+  });
 
-  if (!data) {
+  if (typeof groupId !== "string") {
     redirect("/");
   }
 
-  redirect(`/group/${data.id}`);
+  redirect(`/group/${groupId}`);
 }

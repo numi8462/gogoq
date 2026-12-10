@@ -10,13 +10,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { groupId } = await params;
   const supabase = await createClient();
 
-  const { data: events } = await supabase
-    .from("events")
-    .select("title, start_time")
-    .eq("group_id", groupId)
-    .eq("status", "open")
-    .order("start_time", { ascending: true })
-    .limit(3);
+  // 공유 미리보기용. 이 요청에는 기기 토큰이 없어서 수정 권한(can_edit) 없이 읽기만 한다.
+  const { data } = await supabase.rpc("gq_get_events", {
+    p_group_id: groupId,
+    p_token: null,
+  });
+  const events = (Array.isArray(data) ? (data as { status: string }[]) : [])
+    .filter((e) => e.status === "open")
+    .slice(0, 3);
 
   const title = "게임 같이 할 사람 모집 중";
   const description = events?.length

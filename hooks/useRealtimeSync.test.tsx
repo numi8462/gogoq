@@ -12,16 +12,21 @@ import { useToastStore } from "@/lib/store/useToastStore";
 // vi.mock(...)의 factory는 import보다도 앞으로 끌어올려져(hoisted) 실행되므로,
 // factory가 참조하는 값은 평범한 top-level const가 아니라 vi.hoisted로 같은
 // 위치에 끌어올려 선언해야 한다 (아니면 "Cannot access before initialization").
-const { removeChannel, callbackHolder } = vi.hoisted(() => ({
+const { removeChannel, callbackHolder, broadcastHolder } = vi.hoisted(() => ({
   removeChannel: vi.fn(),
   callbackHolder: { current: undefined as ((status: string) => void) | undefined },
+  // .on("broadcast", ..., handler)로 등록한 "다른 사람이 바꿨어요" 신호 핸들러
+  broadcastHolder: { current: undefined as (() => void) | undefined },
 }));
 
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     channel: vi.fn(() => {
       const channel = {
-        on: vi.fn(() => channel),
+        on: vi.fn((_type: string, _filter: unknown, handler: () => void) => {
+          broadcastHolder.current = handler;
+          return channel;
+        }),
         subscribe: vi.fn((cb: (status: string) => void) => {
           callbackHolder.current = cb;
           return channel;
@@ -35,15 +40,23 @@ vi.mock("@/lib/supabase/client", () => ({
 
 function renderRealtimeSync(groupId: string) {
   const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  return renderHook(() => useRealtimeSync(groupId), { wrapper });
+  return { ...renderHook(() => useRealtimeSync(groupId), { wrapper }), invalidate };
 }
+
+const refetchedEvents = (invalidate: ReturnType<typeof vi.spyOn>, groupId: string) =>
+  invalidate.mock.calls.some((call: unknown[]) => {
+    const filters = call[0] as { queryKey?: unknown } | undefined;
+    return JSON.stringify(filters?.queryKey) === JSON.stringify(["events", groupId]);
+  });
 
 describe("useRealtimeSync - 연결 실패 알림", () => {
   beforeEach(() => {
     callbackHolder.current = undefined;
+    broadcastHolder.current = undefined;
     useToastStore.setState({ toasts: [] });
   });
 
@@ -63,7 +76,7 @@ describe("useRealtimeSync - 연결 실패 알림", () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0]).toMatchObject({
       variant: "error",
-      message: "실시간 동기화 연결에 문제가 생겼어요. 새로고침 해주세요.",
+      message: "실시간 연결이 끊겼어요. 다시 연결되면 자동으로 최신 일정을 불러와요.",
     });
   });
 
@@ -99,6 +112,31 @@ describe("useRealtimeSync - 연결 실패 알림", () => {
     });
 
     expect(useToastStore.getState().toasts).toHaveLength(2);
+  });
+
+  it("끊겼다가 다시 연결되면 끊긴 동안 놓친 변경을 받아오려고 일정을 다시 불러온다", () => {
+    const { invalidate } = renderRealtimeSync("group-1");
+
+    act(() => {
+      callbackHolder.current?.("SUBSCRIBED");
+    });
+    expect(refetchedEvents(invalidate, "group-1")).toBe(false); // 처음 연결은 다시 불러올 필요 없음
+
+    act(() => {
+      callbackHolder.current?.("CHANNEL_ERROR");
+      callbackHolder.current?.("SUBSCRIBED");
+    });
+    expect(refetchedEvents(invalidate, "group-1")).toBe(true);
+  });
+
+  it("다른 사람이 바꿨다는 신호를 받으면 일정을 다시 불러온다", () => {
+    const { invalidate } = renderRealtimeSync("group-1");
+
+    act(() => {
+      broadcastHolder.current?.();
+    });
+
+    expect(refetchedEvents(invalidate, "group-1")).toBe(true);
   });
 
   it("정상 연결(SUBSCRIBED)만 받으면 토스트를 띄우지 않는다", () => {

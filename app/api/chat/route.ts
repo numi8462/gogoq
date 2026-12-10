@@ -115,7 +115,8 @@ function buildEventListLabel(events: EventSummary[]) {
   return events
     .map((e) => {
       const f = eventToFields(e);
-      return `- id: ${e.id} | ${f.title} | ${f.date} ${f.start_time}~${f.end_time} | 최대 ${f.max_participants}명 | 상태: ${e.status}`;
+      const permission = e.can_edit === false ? " | 수정 권한: 없음" : "";
+      return `- id: ${e.id} | ${f.title} | ${f.date} ${f.start_time}~${f.end_time} | 최대 ${f.max_participants}명 | 상태: ${e.status}${permission}`;
     })
     .join("\n");
 }
@@ -145,6 +146,7 @@ ${buildEventListLabel(events)}
 - 사용자가 새 일정을 만들어달라고 하면 create_schedule을 호출해라. 제목/날짜/시작 시간 중 하나라도 빠졌으면 호출하지 말고 부족한 부분만 되물어라.
 - 사용자가 기존 일정을 수정(시간 변경, 인원 변경 등)해달라고 하면 update_schedule을 호출해라. 위 일정 목록에서 사용자가 말한 일정(제목/날짜로 유추)을 찾아 그 id를 event_id에 넣어라. 일치하는 일정이 없거나 여러 개라 애매하면 호출하지 말고 어떤 일정인지 되물어라.
 - 사용자가 기존 일정을 삭제/취소해달라고 하면 delete_schedule을 호출해라. 마찬가지로 위 목록에서 알맞은 id를 찾아라. 애매하면 되물어라.
+- 목록에 "수정 권한: 없음"이 붙은 일정은 다른 사람이 만든 일정이다. 그 일정은 update_schedule/delete_schedule을 호출하지 말고, "이 일정은 만든 사람만 바꿀 수 있어요"라고 알려라.
 - 위 세 도구 외의 방법(텍스트로 "수정했어요", "삭제했어요" 등)으로 실제 처리가 끝난 것처럼 말하지 마라 — 실제 반영은 사용자가 확인 카드에서 승인해야만 이루어진다.
 - 날짜는 위 현재 시각을 기준으로 계산해라. "다음주 금요일", "내일" 같은 상대적 표현을 사용했다면 relative_expression 필드에 그 원문을 그대로 채워라. 상대 표현이 없었다면 빈 문자열로 두거나(생성 시) 필드 자체를 생략해라(수정 시).
 - 절대 자유 텍스트로 날짜/시간을 지어내지 말고, 항상 도구의 필드 형식(YYYY-MM-DD, HH:mm)을 지켜라.`;
@@ -249,6 +251,12 @@ export async function POST(req: Request) {
       type: "message",
       text: "날짜를 이해하지 못했어요. 정확한 날짜나 요일로 다시 말해줄래요?",
     });
+  // 모델이 규칙을 어기고 권한 없는 일정을 고르더라도 초안을 만들지 않는다 (최종 확인은 DB 함수가 한다)
+  const notOwner = () =>
+    NextResponse.json({
+      type: "message",
+      text: "이 일정은 만든 사람만 바꿀 수 있어요.",
+    });
 
   if (toolUse?.name === "create_schedule") {
     const input = toolUse.input as ScheduleFields;
@@ -279,6 +287,7 @@ export async function POST(req: Request) {
         text: "어떤 일정을 말하는 건지 못 찾았어요. 일정 제목이나 날짜를 조금 더 알려줄래요?",
       });
     }
+    if (original.can_edit === false) return notOwner();
 
     const originalFields = eventToFields(original);
     let date = input.date ?? originalFields.date;
@@ -316,6 +325,7 @@ export async function POST(req: Request) {
         text: "어떤 일정을 말하는 건지 못 찾았어요. 일정 제목이나 날짜를 조금 더 알려줄래요?",
       });
     }
+    if (original.can_edit === false) return notOwner();
 
     return NextResponse.json({
       type: "draft",

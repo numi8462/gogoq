@@ -17,6 +17,8 @@ export type EventSummary = {
   max_participants: number;
   color?: string;
   status: string;
+  /** 요청한 기기가 이 일정을 수정·삭제할 수 있는지. false면 챗봇이 수정/삭제 초안을 만들지 않는다. */
+  can_edit?: boolean;
 };
 
 /**

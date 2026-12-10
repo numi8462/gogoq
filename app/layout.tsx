@@ -5,6 +5,7 @@ import "./globals.css";
 import { Bowlby_One } from "next/font/google";
 import Providers from "./providers";
 import Toaster from "@/components/common/Toaster";
+import OfflineBanner from "@/components/common/OfflineBanner";
 import type { Metadata, Viewport } from "next";
 
 // 로고 워드마크("gogo")용 디스플레이 폰트. next/font가 빌드 시 받아서 자체 호스팅한다.
@@ -56,6 +57,7 @@ export default function RootLayout({
       <body>
         <Providers>{children}</Providers>
         <Toaster />
+        <OfflineBanner />
       </body>
     </html>
   );

@@ -30,6 +30,10 @@ export type Event = {
   max_participants: number;
   status: "open" | "closed" | "cancelled";
   color?: EventColor;
+  /** 마지막으로 내용이 수정된 시각. 수정 저장 시 그 사이 다른 사람이 바꿨는지 확인하는 데 쓴다. */
+  updated_at?: string;
+  /** 지금 이 기기/계정이 이 일정을 수정·삭제할 수 있는지 (서버 gq_get_events가 계산) */
+  can_edit?: boolean;
 };
 
 export type Participant = {
@@ -37,4 +41,6 @@ export type Participant = {
   event_id: string;
   nickname: string;
   joined_at: string;
+  /** 이 기기로 참여한 기록인지 (서버 gq_get_participants가 계산) */
+  is_mine?: boolean;
 };

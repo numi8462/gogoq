@@ -84,6 +84,8 @@ export default function ChatPanel({ groupId, events, onClose }: Props) {
             max_participants: e.max_participants,
             color: e.color,
             status: e.status,
+            // 수정 권한이 없는 일정은 챗봇이 수정/삭제 초안을 만들지 않게 알려준다 (실제 권한 확인은 서버 함수가 한다)
+            can_edit: e.can_edit,
           })),
         }),
       });
@@ -182,6 +184,8 @@ export default function ChatPanel({ groupId, events, onClose }: Props) {
       updateEvent(
         {
           id: eventId,
+          // 초안을 만든 시점에 보던 일정 기준으로 저장한다. 그 사이 바뀌었으면 덮어쓰지 않고 알려준다.
+          expectedUpdatedAt: events.find((e) => e.id === eventId)?.updated_at,
           title: attrs.title,
           color: attrs.color,
           start_time: new Date(`${attrs.date}T${attrs.start_time}:00`).toISOString(),

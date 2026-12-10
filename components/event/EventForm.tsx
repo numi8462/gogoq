@@ -103,7 +103,8 @@ export default function EventForm({
 
     if (isEditMode) {
       updateEvent(
-        { id: defaultValues.id, ...payload },
+        // 수정 화면을 연 시점의 updated_at을 함께 보내, 그 사이 다른 사람이 바꿨으면 덮어쓰지 않는다
+        { id: defaultValues.id, expectedUpdatedAt: defaultValues.updated_at, ...payload },
         {
           onSuccess: () => onClose(),
           onError: (e) => setError(e.message),

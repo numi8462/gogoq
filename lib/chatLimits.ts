@@ -37,7 +37,7 @@ const isTurn = (v: unknown): v is ChatTurn =>
 
 function toEvent(v: unknown): EventSummary | null {
   if (!isRecord(v)) return null;
-  const { id, title, start_time, end_time, max_participants, color, status } = v;
+  const { id, title, start_time, end_time, max_participants, color, status, can_edit } = v;
   if (
     typeof id !== "string" ||
     typeof title !== "string" ||
@@ -56,6 +56,7 @@ function toEvent(v: unknown): EventSummary | null {
     max_participants,
     color: typeof color === "string" ? color : undefined,
     status: status.slice(0, 20),
+    can_edit: typeof can_edit === "boolean" ? can_edit : undefined,
   };
 }
 

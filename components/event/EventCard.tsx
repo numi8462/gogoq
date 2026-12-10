@@ -24,7 +24,7 @@ export default function EventCard({ event, groupId, onEdit }: EventCardProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const { nickname } = useGroupStore();
-  const { data: participants = [] } = useParticipants(event.id);
+  const { data: participants = [] } = useParticipants(event.id, nickname);
   const { mutate: join, isPending: isJoining } = useJoinEvent(
     groupId,
     event.id,
@@ -34,7 +34,8 @@ export default function EventCard({ event, groupId, onEdit }: EventCardProps) {
     event.id,
   );
 
-  const isJoined = participants.some((p) => p.nickname === nickname);
+  // 닉네임이 아니라 "이 기기로 참여했는지"로 판단한다 (같은 닉네임을 쓰는 다른 사람과 구분)
+  const isJoined = participants.some((p) => p.is_mine);
   const isFull = participants.length >= event.max_participants;
   const isPending = isJoining || isLeaving;
 
@@ -78,7 +79,8 @@ export default function EventCard({ event, groupId, onEdit }: EventCardProps) {
           <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full", statusColor)}>
             {statusLabel}
           </span>
-          {onEdit && (
+          {/* 만든 사람(같은 기기/계정)과 그룹을 만든 로그인 사용자에게만 보인다 */}
+          {onEdit && event.can_edit && (
             <button
               onClick={() => onEdit(event)}
               aria-label={`${event.title} 일정 수정`}
@@ -101,7 +103,6 @@ export default function EventCard({ event, groupId, onEdit }: EventCardProps) {
       <ParticipantList
         participants={participants}
         maxParticipants={event.max_participants}
-        currentNickname={nickname}
       />
 
       {/* 참여 / 취소 버튼 */}
@@ -127,11 +128,9 @@ export default function EventCard({ event, groupId, onEdit }: EventCardProps) {
 function ParticipantList({
   participants,
   maxParticipants,
-  currentNickname,
 }: {
-  participants: { id: string; nickname: string }[];
+  participants: { id: string; nickname: string; is_mine?: boolean }[];
   maxParticipants: number;
-  currentNickname: string;
 }) {
   const slots = Array.from({ length: maxParticipants });
 
@@ -143,7 +142,7 @@ function ParticipantList({
       <div className="flex flex-wrap gap-1.5">
         {slots.map((_, i) => {
           const participant = participants[i];
-          const isMe = participant?.nickname === currentNickname;
+          const isMe = !!participant?.is_mine;
 
           return (
             <span

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
+import NextLink from "next/link";
 import { Check, Link, Pencil } from "lucide-react";
 import CalendarView from "@/components/calendar/CalendarView";
 import EventSidebar from "@/components/calendar/EventSidebar";
@@ -24,24 +25,34 @@ export default function GroupPage() {
   const [creatorId, setCreatorId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
+  // 그룹 id가 잘못됐거나 삭제된 그룹이면 빈 캘린더 대신 안내를 보여준다
+  const [groupNotFound, setGroupNotFound] = useState(false);
 
-  const { data: events = [], isLoading } = useEvents(groupId);
+  const {
+    data: events = [],
+    isLoading,
+    isError,
+    error: eventsError,
+    isFetching,
+    refetch,
+  } = useEvents(groupId);
   useRealtimeSync(groupId);
   const { user } = useUser();
 
   useEffect(() => {
     const fetchGroup = async () => {
       const supabase = createClient();
-      const { data } = await supabase
-        .from("groups")
-        .select("invite_code, name, creator_id")
-        .eq("id", groupId)
-        .single();
-      if (data) {
-        setInviteCode(data.invite_code);
-        setGroupName(data.name);
-        setCreatorId(data.creator_id);
+      const { data, error } = await supabase.rpc("gq_get_group", { p_group_id: groupId });
+      // 연결 오류는 아래 일정 불러오기 오류 화면이 안내하므로, 여기서는 "없는 그룹"만 구분한다.
+      if (error) return;
+      const group = Array.isArray(data) ? data[0] : null;
+      if (!group) {
+        setGroupNotFound(true);
+        return;
       }
+      setInviteCode(group.invite_code);
+      setGroupName(group.name);
+      setCreatorId(group.creator_id);
     };
     fetchGroup();
   }, [groupId]);
@@ -59,6 +70,23 @@ export default function GroupPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  if (groupNotFound) {
+    return (
+      <main className="flex flex-col items-center justify-center gap-4 h-screen bg-bg px-4 text-center">
+        <h1 className="text-xl font-bold text-text-primary">그룹을 찾을 수 없어요</h1>
+        <p className="text-sm text-text-secondary">
+          초대 링크가 잘못됐거나 삭제된 그룹이에요. 링크를 보낸 친구에게 다시 받아주세요.
+        </p>
+        <NextLink
+          href="/home"
+          className="text-sm font-semibold text-accent underline-offset-4 hover:underline"
+        >
+          홈으로 가기
+        </NextLink>
+      </main>
+    );
+  }
+
   if (isLoading) {
     return (
       <div
@@ -67,6 +95,22 @@ export default function GroupPage() {
       >
         캘린더를 불러오는 중이에요
       </div>
+    );
+  }
+
+  // 처음 불러오기에 실패했으면 빈 캘린더("일정 없음"으로 오해)를 보여주지 않고 다시 시도를 안내한다.
+  // 이미 받아둔 일정이 있으면 그대로 보여준다(다시 불러오기만 실패한 경우).
+  if (isError && events.length === 0) {
+    return (
+      <main className="flex flex-col items-center justify-center gap-4 h-screen bg-bg px-4 text-center">
+        <h1 className="text-xl font-bold text-text-primary">일정을 불러오지 못했어요</h1>
+        <p role="alert" className="text-sm text-text-secondary">
+          {eventsError?.message ?? "잠시 후 다시 시도해주세요."}
+        </p>
+        <Button onClick={() => refetch()} isLoading={isFetching}>
+          다시 시도
+        </Button>
+      </main>
     );
   }
 
